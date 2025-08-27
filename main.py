@@ -19,23 +19,24 @@ album_palette_cache: LFUCache[str, list[list[int]]] = LFUCache(maxsize=128)
 async def resolve_album_cover(track: Listen) -> str | None:
     meta = track.track_metadata
     album_url = meta.additional_info.spotify_album_id
-    if not album_url:
-        return None
+    if album_url:
+        album_id = spotify_id_regex.search(album_url)
+        if not album_id:
+            print(album_id)
+            return None
 
-    album_id = spotify_id_regex.search(album_url)
-    if not album_id:
-        return None
+        async with ClientSession() as session:
+            res = await session.get(f"https://www.spotifycover.art/api/apee?inputType=albums&id={album_id.group(0)}")
+            if res.status in [304, 200]:
+                return decode(await res.text(), type=VeryPartialSpotifyAlbum).images[0].url
 
-    async with ClientSession() as session:
-        res = await session.get(f"https://www.spotifycover.art/api/apee?inputType=albums&id={album_id.group(0)}")
-        if res.status in [304, 200]:
-            return decode(await res.text(), type=VeryPartialSpotifyAlbum).images[0].url
-
+    print("fallback to mbid resolution")
     if meta.mbid_mapping:
         if mbid := meta.mbid_mapping.caa_release_mbid:
             return f"https://coverartarchive.org/release/{mbid}"
 
     if (release_mbid := meta.additional_info.release_mbid):
+        print(release_mbid)
         if (result := album_cover_cache.get(release_mbid or "thiswillneverresolve")):
             return result
 
@@ -44,12 +45,15 @@ async def resolve_album_cover(track: Listen) -> str | None:
             if res.status == 307:
                 album_cover_cache[release_mbid or "bleh :P"] = f"https://coverartarchive.org/release/{release_mbid}"
                 return f"https://coverartarchive.org/release/{release_mbid}"
+    else:
+        print("could not find mbid url")
 
 async def fetch_album_palette(cover_art_url: str) -> list[list[int]]:
         if (cached := album_palette_cache.get(cover_art_url)): return cached
         async with ClientSession() as session:
             res = await session.get(f"https://calore.thrzl.xyz/?image={cover_art_url}")
             if res.status != 200:
+                print(f"calore fetch failed {res.status}: {await res.text()}")
                 return []
             palette = decode(await res.text(), type=CalorePalette).palette
             album_palette_cache[cover_art_url] = palette
@@ -124,7 +128,8 @@ def create_socket_handlers(app_state: AppState) -> AsyncClient:
         listen = decode(data, type=Listen)
         transformed = TransformedTrack.from_listen(listen)
         transformed.image_url = await resolve_album_cover(listen) or ""
-        transformed.image_palette = await fetch_album_palette(transformed.image_url)
+        if transformed.image_url:
+            transformed.image_palette = await fetch_album_palette(transformed.image_url)
 
         app_state.last_track = transformed
         print(f"{transformed.name} - {transformed.artists[0].artist_credit_name}")
@@ -158,7 +163,8 @@ async def lifespan(app: Starlette):
 
         transformed = TransformedTrack.from_listen(raw_listen)
         transformed.image_url = await resolve_album_cover(raw_listen) or ""
-        transformed.image_palette = await fetch_album_palette(transformed.image_url)
+        if transformed.image_url:
+            transformed.image_palette = await fetch_album_palette(transformed.image_url)
 
         app_state.last_track = transformed
 
