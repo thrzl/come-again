@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+from typing import Generic, Optional, TypeVar
+
+from msgspec import Struct
+
+class CalorePalette(Struct):
+    palette: list[list[int]]
+
+class SpotifyImage(Struct):
+    url: str
+
+class VeryPartialSpotifyAlbum(Struct):
+    images: list[SpotifyImage]
+
+class TransformedRelease(Struct):
+    name: str
+    image_url: str
+    image_palette: list[list[int]]
+    artists: list[Artist]
+
+
+class TransformedTrack(Struct):
+    artists: list[Artist]
+    name: str
+    release: str
+    url: Optional[str] = None
+    mbid: Optional[str] = None
+    image_url: Optional[str] = None
+    image_palette: list[list[int]] = []
+
+    @classmethod
+    def from_listen(cls, track: Listen, image_url: str = ""):
+        ...
+        metadata = track.track_metadata
+        artists = metadata.mbid_mapping.artists if metadata.mbid_mapping else [Artist(artist, "", ",") for artist in metadata.additional_info.artist_names]
+        return cls(name=metadata.track_name, artists=artists, release=metadata.release_name, image_url="", image_palette=[], url=metadata.additional_info.origin_url, mbid=metadata.additional_info.recording_mbid
+        )
+
+class AdditionalInfo(Struct, frozen=True):
+    artist_names: list[str]
+    tracknumber: int
+    discnumber: Optional[int] = None
+    duration_ms: Optional[int] = None
+    isrc: Optional[str] = None
+    music_service: Optional[str] = None
+    origin_url: Optional[str] = None
+    release_artist_names: Optional[list[str]] = None
+    spotify_album_artist_ids: Optional[list[str]] = None
+    spotify_album_id: Optional[str] = None
+    spotify_artist_ids: Optional[list[str]] = None
+    spotify_id: Optional[str] = None
+    submission_client: Optional[str] = None
+    release_mbid: Optional[str] = None
+    recording_mbid: Optional[str] = None
+
+
+class Listen(Struct, frozen = True):
+    track_metadata: TrackMetadata
+    playing_now: bool = False
+
+
+class PlayingNowPayload(Struct):
+    count: int
+    listens: list[Listen]
+    playing_now: bool
+    user_id: str
+
+class ListensPayload(Struct):
+    count: int
+    latest_listen_ts: int
+    listens: list[Listen]
+    oldest_listen_ts: int
+    user_id: str
+
+T = TypeVar("T")
+
+class ListenBrainzResponse(Struct, Generic[T]):
+    payload: T
+
+class TrackMetadata(Struct, frozen=True):
+    additional_info: AdditionalInfo
+    artist_name: str
+    release_name: str
+    track_name: str
+    mbid_mapping: Optional[MbidMapping] = None
+
+class MbidMapping(Struct):
+    artist_mbids: list[str]
+    artists: list[Artist]
+    recording_name: str
+    release_mbid: Optional[str] = None
+    recording_mbid: Optional[str] = None
+    caa_release_mbid: Optional[str] = None
+    caa_id: Optional[int] = None
+
+class Artist(Struct):
+    artist_credit_name: str
+    artist_mbid: str
+    join_phrase: str
+
+class UserPlayingNow(Struct):
+    track_metadata: TrackMetadata
+    playing_now: bool

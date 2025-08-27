@@ -1,0 +1,187 @@
+from typing import Optional
+from starlette.applications import Starlette
+from starlette.routing import WebSocketRoute
+from starlette.websockets import WebSocket
+from socketio import AsyncClient
+from aiohttp import ClientSession
+from model import Listen, ListenBrainzResponse, ListensPayload, VeryPartialSpotifyAlbum, TransformedTrack, CalorePalette
+from msgspec.json import decode, encode
+import asyncio
+import uvicorn
+import contextlib
+from re import compile as re_compile
+from cachetools import LFUCache
+
+spotify_id_regex = re_compile("[A-Za-z0-9]{22}")
+album_cover_cache: LFUCache[str, str] = LFUCache(maxsize=128)
+album_palette_cache: LFUCache[str, list[list[int]]] = LFUCache(maxsize=128)
+
+async def resolve_album_cover(track: Listen) -> str | None:
+    meta = track.track_metadata
+    album_url = meta.additional_info.spotify_album_id
+    if not album_url:
+        return None
+
+    album_id = spotify_id_regex.search(album_url)
+    if not album_id:
+        return None
+
+    async with ClientSession() as session:
+        res = await session.get(f"https://www.spotifycover.art/api/apee?inputType=albums&id={album_id.group(0)}")
+        if res.status in [304, 200]:
+            return decode(await res.text(), type=VeryPartialSpotifyAlbum).images[0].url
+
+    if meta.mbid_mapping:
+        if mbid := meta.mbid_mapping.caa_release_mbid:
+            return f"https://coverartarchive.org/release/{mbid}"
+
+    if (release_mbid := meta.additional_info.release_mbid):
+        if (result := album_cover_cache.get(release_mbid or "thiswillneverresolve")):
+            return result
+
+        async with ClientSession() as session:
+            res = await session.get(f"https://coverartarchive.org/release/{release_mbid}")
+            if res.status == 307:
+                album_cover_cache[release_mbid or "bleh :P"] = f"https://coverartarchive.org/release/{release_mbid}"
+                return f"https://coverartarchive.org/release/{release_mbid}"
+
+async def fetch_album_palette(cover_art_url: str) -> list[list[int]]:
+        if (cached := album_palette_cache.get(cover_art_url)): return cached
+        async with ClientSession() as session:
+            res = await session.get(f"https://calore.thrzl.xyz/?image={cover_art_url}")
+            if res.status != 200:
+                return []
+            palette = decode(await res.text(), type=CalorePalette).palette
+            album_palette_cache[cover_art_url] = palette
+            return palette
+
+
+class ClientWebSocket:
+    def __init__(self, socket: WebSocket):
+        self.last_track: Optional[TransformedTrack] = None
+        self.socket: WebSocket = socket
+
+    async def update_track(self, track: TransformedTrack):
+        if track != self.last_track:
+            await self.socket.send_text(encode(track).decode("utf-8"))
+            self.last_track = track
+
+    async def receive(self):
+        return await self.socket.receive()
+
+class AppState:
+    def __init__(self):
+        self.last_track: Optional[TransformedTrack] = None
+        self.socket: Optional[AsyncClient] = None
+        self.clients: set[ClientWebSocket] = set()
+
+
+# A WebSocket route
+async def websocket_endpoint(raw_websocket: WebSocket):
+    print("accepting new client...")
+    app_state = raw_websocket.app.state.app_state
+
+    await raw_websocket.accept()
+
+    websocket = ClientWebSocket(raw_websocket)
+
+    if app_state.last_track:
+        await websocket.update_track(app_state.last_track)
+        print("initial send complete")
+    else:
+        print("no last track. sending skipped")
+
+    app_state.clients.add(websocket)
+    print(f"new client successfully accepted, client count: {len(app_state.clients)}")
+
+    try:
+        while True:
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                app_state.clients.discard(websocket)
+                print(f"client d/c'd, client count: {len(app_state.clients)}")
+                return
+            await asyncio.sleep(5)
+    except Exception as e:
+        app_state.clients.discard(websocket)
+        print(f"client d/c'd with error: {e}, client count: {len(app_state.clients)}")
+        return
+
+
+def create_socket_handlers(app_state: AppState) -> AsyncClient:
+    socket = AsyncClient()
+
+    @socket.event
+    async def connect():
+        print("connected!")
+        await socket.emit("json", {"user": "thrizzle"})
+        print("subscribed")
+
+    @socket.on("playing_now")
+    async def on_playing_now(data: str):
+        print("new now playing track")
+
+        listen = decode(data, type=Listen)
+        transformed = TransformedTrack.from_listen(listen)
+        transformed.image_url = await resolve_album_cover(listen) or ""
+        transformed.image_palette = await fetch_album_palette(transformed.image_url)
+
+        app_state.last_track = transformed
+        print(f"{transformed.name} - {transformed.artists[0].artist_credit_name}")
+        await broadcast_new_track(app_state.clients, transformed)
+
+    return socket
+
+
+async def sio_task(socket: AsyncClient) -> None:
+    await socket.connect("https://listenbrainz.org", transports=["websocket"], socketio_path="socket.io")
+    await socket.wait()
+
+async def broadcast_new_track(clients: set[ClientWebSocket], track: TransformedTrack) -> int:
+    error_count = 0
+    for client in clients:
+        try:
+            await client.update_track(track)
+        except:
+            error_count += 1
+    return error_count
+
+@contextlib.asynccontextmanager
+async def lifespan(app: Starlette):
+    app_state = AppState()
+    app.state.app_state = app_state
+
+    async with ClientSession() as session:
+        res = await session.get("https://api.listenbrainz.org/1/user/thrizzle/listens?count=1")
+        response_data = decode(await res.text(), type=ListenBrainzResponse[ListensPayload])
+        raw_listen = response_data.payload.listens[0]
+
+        transformed = TransformedTrack.from_listen(raw_listen)
+        transformed.image_url = await resolve_album_cover(raw_listen) or ""
+        transformed.image_palette = await fetch_album_palette(transformed.image_url)
+
+        app_state.last_track = transformed
+
+    app_state.socket = create_socket_handlers(app_state)
+
+    asyncio.create_task(sio_task(app_state.socket))
+
+    yield
+
+    if app_state.socket:
+        await app_state.socket.disconnect()
+
+
+app = Starlette(
+    debug=True,
+    routes=[
+        WebSocketRoute("/ws", websocket_endpoint),
+    ],
+    lifespan=lifespan
+)
+
+if __name__ == "__main__":
+    try:
+        uvicorn.run(app, host="0.0.0.0", port=8000)
+    except asyncio.CancelledError:
+        print("exiting")
