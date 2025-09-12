@@ -33,18 +33,24 @@ async def resolve_album_cover(track: Listen) -> str | None:
     print("fallback to mbid resolution")
     if meta.mbid_mapping:
         if mbid := meta.mbid_mapping.caa_release_mbid:
+            print(f"caa mbid is here: {mbid}")
             return f"https://coverartarchive.org/release/{mbid}/front-500"
 
     if (release_mbid := meta.additional_info.release_mbid):
-        print(release_mbid)
+        print(f"resolving release mbid: {release_mbid}")
         if (result := album_cover_cache.get(release_mbid or "thiswillneverresolve")):
+            print("cover art cache hit")
             return result
 
+        print("fetching mbid cover art")
         async with ClientSession() as session:
             res = await session.get(f"https://coverartarchive.org/release/{release_mbid}")
-            if res.status == 307:
-                album_cover_cache[release_mbid or "bleh :P"] = f"https://coverartarchive.org/release/{release_mbid}/front-500"
+            if res.status in [307, 200]:
+                print("found")
+                album_cover_cache[release_mbid] = f"https://coverartarchive.org/release/{release_mbid}/front-500"
                 return f"https://coverartarchive.org/release/{release_mbid}/front-500"
+            else:
+                print(f"{res.status} {await res.text()}")
     else:
         print("could not find mbid url")
 
