@@ -43,7 +43,7 @@ async def resolve_album_cover(track: Listen) -> str | None:
         async with ClientSession() as session:
             res = await session.get(f"https://coverartarchive.org/release/{release_mbid}")
             if res.status == 307:
-                album_cover_cache[release_mbid or "bleh :P"] = f"https://coverartarchive.org/release/{release_mbid}-500"
+                album_cover_cache[release_mbid or "bleh :P"] = f"https://coverartarchive.org/release/{release_mbid}/front-500"
                 return f"https://coverartarchive.org/release/{release_mbid}/front-500"
     else:
         print("could not find mbid url")
