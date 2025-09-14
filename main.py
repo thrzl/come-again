@@ -4,7 +4,7 @@ from starlette.routing import WebSocketRoute
 from starlette.websockets import WebSocket
 from socketio import AsyncClient
 from aiohttp import ClientSession
-from model import Listen, ListenBrainzResponse, ListensPayload, VeryPartialSpotifyAlbum, TransformedTrack, CalorePalette
+from model import Listen, ListenBrainzResponse, ListensPayload, iTunesQueryResponse, TransformedTrack, CalorePalette
 from msgspec.json import decode, encode
 import asyncio
 import uvicorn
@@ -18,17 +18,27 @@ album_palette_cache: LFUCache[str, list[list[int]]] = LFUCache(maxsize=128)
 
 async def resolve_album_cover(track: Listen) -> str | None:
     meta = track.track_metadata
-    album_url = meta.additional_info.spotify_album_id
-    if album_url:
-        album_id = spotify_id_regex.search(album_url)
-        if not album_id:
-            print(album_id)
-            return None
+    # album_url = meta.additional_info.spotify_album_id
+    # if album_url:
+    #     album_id = spotify_id_regex.search(album_url)
+    #     if not album_id:
+    #         print(album_id)
+    #         return None
 
-        async with ClientSession() as session:
-            res = await session.get(f"https://www.spotifycover.art/api/apee?inputType=albums&id={album_id.group(0)}")
-            if res.status in [304, 200]:
-                return decode(await res.text(), type=VeryPartialSpotifyAlbum).images[0].url
+    #     async with ClientSession() as session:
+    #         res = await session.get(f"https://www.spotifycover.art/api/apee?inputType=albums&id={album_id.group(0)}")
+    #         if res.status in [304, 200]:
+    #             return decode(await res.text(), type=VeryPartialSpotifyAlbum).images[0].url
+    async with ClientSession() as session:
+        res = await session.get(f"https://itunes.apple.com/search?term={meta.release_name}+{meta.artist_name}&country=US&entity=album")
+        if res.status in [304, 200]:
+            response = decode(await res.text(), type=iTunesQueryResponse)
+            if response.result_count > 0:
+                matching_albums = [album for album in response.results if album.collection_name.replace("- Single", "").replace("- EP", "") == meta.release_name]
+                if len(matching_albums) > 0:
+                    print("found match from itunes!")
+                    return matching_albums[0].artwork_url100.replace("100x100bb", "3000x3000bb")
+
 
     print("fallback to mbid resolution")
     if meta.mbid_mapping:
