@@ -34,10 +34,10 @@ async def resolve_album_cover(track: Listen) -> str | None:
         if res.status in [304, 200]:
             response = decode(await res.text(), type=iTunesQueryResponse)
             if response.result_count > 0:
-                matching_albums = [album for album in response.results if album.collection_name.replace("- Single", "").replace("- EP", "") == meta.release_name]
+                matching_albums = [album for album in response.results if album.collection_name.replace(" - Single", "").replace(" - EP", "") == meta.release_name]
                 if len(matching_albums) > 0:
                     print("found match from itunes!")
-                    return matching_albums[0].artwork_url100.replace("100x100bb", "3000x3000bb")
+                    return matching_albums[0].artwork_url100.replace("100x100bb", "500x500bb")
 
 
     print("fallback to mbid resolution")
