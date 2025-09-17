@@ -8,11 +8,11 @@ class iTunesQueryResult(Struct, rename="camel"):
     artwork_url100: str
     collection_name: str
     track_count: int
+    artist_name: str
 
 class iTunesQueryResponse(Struct, rename="camel"):
     result_count: int
     results: list[iTunesQueryResult]
-    "https://itunes.apple.com/search?term=addition+67yari&country=US&entity=album"
 
 class CalorePalette(Struct):
     palette: list[list[int]]

@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Optional, Callable
 from starlette.applications import Starlette
 from starlette.routing import WebSocketRoute
 from starlette.websockets import WebSocket
@@ -9,10 +9,12 @@ from msgspec.json import decode, encode
 import asyncio
 import uvicorn
 import contextlib
+from urllib.parse import quote_plus as urlencode
 from re import compile as re_compile
 from cachetools import LFUCache
 
 spotify_id_regex = re_compile("[A-Za-z0-9]{22}")
+feat_artist_regex = re_compile(r"\(feat\. (.*?)\)")
 album_cover_cache: LFUCache[str, str] = LFUCache(maxsize=128)
 album_palette_cache: LFUCache[str, list[list[int]]] = LFUCache(maxsize=128)
 
@@ -29,12 +31,22 @@ async def resolve_album_cover(track: Listen) -> str | None:
     #         res = await session.get(f"https://www.spotifycover.art/api/apee?inputType=albums&id={album_id.group(0)}")
     #         if res.status in [304, 200]:
     #             return decode(await res.text(), type=VeryPartialSpotifyAlbum).images[0].url
+    #
+
     async with ClientSession() as session:
-        res = await session.get(f"https://itunes.apple.com/search?term={meta.release_name}+{meta.artist_name}&country=US&entity=album")
+        res = await session.get(f"https://itunes.apple.com/search?term={urlencode(meta.release_name)}+{urlencode(meta.artist_name)}&country=US&entity=album")
         if res.status in [304, 200]:
+            def sanitize_album_name(album: str):
+                album = album.replace(" - Single", "").replace(" - EP", "")
+                feats = feat_artist_regex.search(album)
+                if feats:
+                    album = album.replace(feats[0], "").strip()
+                return album.lower()
+
             response = decode(await res.text(), type=iTunesQueryResponse)
             if response.result_count > 0:
-                matching_albums = [album for album in response.results if album.collection_name.replace(" - Single", "").replace(" - EP", "") == meta.release_name]
+                matching_albums = [album for album in response.results if sanitize_album_name(album.collection_name) == meta.release_name.lower()]
+                matching_albums = [album for album in matching_albums if album.artist_name.lower() == meta.artist_name.lower()] or matching_albums
                 if len(matching_albums) > 0:
                     print("found match from itunes!")
                     return matching_albums[0].artwork_url100.replace("100x100bb", "500x500bb")
