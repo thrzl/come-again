@@ -64,7 +64,8 @@ async def resolve_album_cover(track: Listen) -> str | None:
                 matching_albums = [
                     album
                     for album in matching_albums
-                    if album.collection_artist_name.lower() == meta.artist_name.lower()
+                    if meta.artist_name.lower()
+                    in [album.collection_artist_name.lower(), album.artist_name.lower()]
                 ] or matching_albums
                 if len(matching_albums) > 0:
                     print("found match from itunes!")
