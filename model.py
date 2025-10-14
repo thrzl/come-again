@@ -10,7 +10,7 @@ class iTunesQueryResult(Struct, rename="camel"):
     collection_name: str
     track_count: int
     artist_name: str
-    collection_artist_name: str
+    collection_artist_name: str | None = None
 
 
 class iTunesQueryResponse(Struct, rename="camel"):
