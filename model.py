@@ -4,24 +4,31 @@ from typing import Generic, Optional, TypeVar
 
 from msgspec import Struct
 
+
 class iTunesQueryResult(Struct, rename="camel"):
     artwork_url100: str
     collection_name: str
     track_count: int
     artist_name: str
+    collection_artist_name: str
+
 
 class iTunesQueryResponse(Struct, rename="camel"):
     result_count: int
     results: list[iTunesQueryResult]
 
+
 class CalorePalette(Struct):
     palette: list[list[int]]
+
 
 class SpotifyImage(Struct):
     url: str
 
+
 class VeryPartialSpotifyAlbum(Struct):
     images: list[SpotifyImage]
+
 
 class TransformedRelease(Struct):
     name: str
@@ -34,18 +41,35 @@ class TransformedTrack(Struct):
     artists: list[Artist]
     name: str
     release: str
-    url: Optional[str] = None
-    mbid: Optional[str] = None
-    image_url: Optional[str] = None
+    release_url: str | None = None
+    url: str | None = None
+    mbid: str | None = None
+    image_url: str | None = None
     image_palette: list[list[int]] = []
 
     @classmethod
-    def from_listen(cls, track: Listen, image_url: str = ""):
+    def from_listen(cls, track: Listen):
         ...
         metadata = track.track_metadata
-        artists = metadata.mbid_mapping.artists if metadata.mbid_mapping else [Artist(artist, "", ",") for artist in metadata.additional_info.artist_names]
-        return cls(name=metadata.track_name, artists=artists, release=metadata.release_name, image_url="", image_palette=[], url=metadata.additional_info.origin_url, mbid=metadata.additional_info.recording_mbid
+        artists = (
+            metadata.mbid_mapping.artists
+            if metadata.mbid_mapping
+            else [
+                Artist(artist, "", ",")
+                for artist in metadata.additional_info.artist_names
+            ]
         )
+        return cls(
+            name=metadata.track_name,
+            artists=artists,
+            release=metadata.release_name,
+            release_url=metadata.additional_info.spotify_album_id,
+            image_url=None,
+            image_palette=[],
+            url=metadata.additional_info.origin_url,
+            mbid=metadata.additional_info.recording_mbid,
+        )
+
 
 class AdditionalInfo(Struct, frozen=True):
     artist_names: list[str]
@@ -65,7 +89,7 @@ class AdditionalInfo(Struct, frozen=True):
     recording_mbid: Optional[str] = None
 
 
-class Listen(Struct, frozen = True):
+class Listen(Struct, frozen=True):
     track_metadata: TrackMetadata
     playing_now: bool = False
 
@@ -76,6 +100,7 @@ class PlayingNowPayload(Struct):
     playing_now: bool
     user_id: str
 
+
 class ListensPayload(Struct):
     count: int
     latest_listen_ts: int
@@ -83,10 +108,13 @@ class ListensPayload(Struct):
     oldest_listen_ts: int
     user_id: str
 
+
 T = TypeVar("T")
+
 
 class ListenBrainzResponse(Struct, Generic[T]):
     payload: T
+
 
 class TrackMetadata(Struct, frozen=True):
     additional_info: AdditionalInfo
@@ -94,6 +122,7 @@ class TrackMetadata(Struct, frozen=True):
     release_name: str
     track_name: str
     mbid_mapping: Optional[MbidMapping] = None
+
 
 class MbidMapping(Struct):
     artist_mbids: list[str]
@@ -104,10 +133,12 @@ class MbidMapping(Struct):
     caa_release_mbid: Optional[str] = None
     caa_id: Optional[int] = None
 
+
 class Artist(Struct):
     artist_credit_name: str
     artist_mbid: str
     join_phrase: str
+
 
 class UserPlayingNow(Struct):
     track_metadata: TrackMetadata

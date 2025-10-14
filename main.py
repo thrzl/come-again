@@ -1,10 +1,16 @@
-from typing import Optional, Callable
 from starlette.applications import Starlette
 from starlette.routing import WebSocketRoute
 from starlette.websockets import WebSocket
 from socketio import AsyncClient
 from aiohttp import ClientSession
-from model import Listen, ListenBrainzResponse, ListensPayload, iTunesQueryResponse, TransformedTrack, CalorePalette
+from model import (
+    Listen,
+    ListenBrainzResponse,
+    ListensPayload,
+    iTunesQueryResponse,
+    TransformedTrack,
+    CalorePalette,
+)
 from msgspec.json import decode, encode
 import asyncio
 import uvicorn
@@ -17,6 +23,7 @@ spotify_id_regex = re_compile("[A-Za-z0-9]{22}")
 feat_artist_regex = re_compile(r"\(feat\. (.*?)\)")
 album_cover_cache: LFUCache[str, str] = LFUCache(maxsize=128)
 album_palette_cache: LFUCache[str, list[list[int]]] = LFUCache(maxsize=128)
+
 
 async def resolve_album_cover(track: Listen) -> str | None:
     meta = track.track_metadata
@@ -34,8 +41,11 @@ async def resolve_album_cover(track: Listen) -> str | None:
     #
 
     async with ClientSession() as session:
-        res = await session.get(f"https://itunes.apple.com/search?term={urlencode(meta.release_name)}+{urlencode(meta.artist_name)}&country=US&entity=album")
+        res = await session.get(
+            f"https://itunes.apple.com/search?term={urlencode(meta.release_name)}+{urlencode(meta.artist_name)}&country=US&entity=album"
+        )
         if res.status in [304, 200]:
+
             def sanitize_album_name(album: str):
                 album = album.replace(" - Single", "").replace(" - EP", "")
                 feats = feat_artist_regex.search(album)
@@ -45,12 +55,22 @@ async def resolve_album_cover(track: Listen) -> str | None:
 
             response = decode(await res.text(), type=iTunesQueryResponse)
             if response.result_count > 0:
-                matching_albums = [album for album in response.results if sanitize_album_name(album.collection_name) == meta.release_name.lower()]
-                matching_albums = [album for album in matching_albums if album.artist_name.lower() == meta.artist_name.lower()] or matching_albums
+                matching_albums = [
+                    album
+                    for album in response.results
+                    if sanitize_album_name(album.collection_name)
+                    == meta.release_name.lower()
+                ]
+                matching_albums = [
+                    album
+                    for album in matching_albums
+                    if album.collection_artist_name.lower() == meta.artist_name.lower()
+                ] or matching_albums
                 if len(matching_albums) > 0:
                     print("found match from itunes!")
-                    return matching_albums[0].artwork_url100.replace("100x100bb", "500x500bb")
-
+                    return matching_albums[0].artwork_url100.replace(
+                        "100x100bb", "500x500bb"
+                    )
 
     print("fallback to mbid resolution")
     if meta.mbid_mapping:
@@ -58,39 +78,45 @@ async def resolve_album_cover(track: Listen) -> str | None:
             print(f"caa mbid is here: {mbid}")
             return f"https://coverartarchive.org/release/{mbid}/front-500"
 
-    if (release_mbid := meta.additional_info.release_mbid):
+    if release_mbid := meta.additional_info.release_mbid:
         print(f"resolving release mbid: {release_mbid}")
-        if (result := album_cover_cache.get(release_mbid or "thiswillneverresolve")):
+        if result := album_cover_cache.get(release_mbid or "thiswillneverresolve"):
             print("cover art cache hit")
             return result
 
         print("fetching mbid cover art")
         async with ClientSession() as session:
-            res = await session.get(f"https://coverartarchive.org/release/{release_mbid}")
+            res = await session.get(
+                f"https://coverartarchive.org/release/{release_mbid}"
+            )
             if res.status in [307, 200]:
                 print("found")
-                album_cover_cache[release_mbid] = f"https://coverartarchive.org/release/{release_mbid}/front-500"
+                album_cover_cache[release_mbid] = (
+                    f"https://coverartarchive.org/release/{release_mbid}/front-500"
+                )
                 return f"https://coverartarchive.org/release/{release_mbid}/front-500"
             else:
                 print(f"{res.status} {await res.text()}")
     else:
         print("could not find mbid url")
 
+
 async def fetch_album_palette(cover_art_url: str) -> list[list[int]]:
-        if (cached := album_palette_cache.get(cover_art_url)): return cached
-        async with ClientSession() as session:
-            res = await session.get(f"https://calore.thrzl.xyz/?image={cover_art_url}")
-            if res.status != 200:
-                print(f"calore fetch failed {res.status}: {await res.text()}")
-                return []
-            palette = decode(await res.text(), type=CalorePalette).palette
-            album_palette_cache[cover_art_url] = palette
-            return palette
+    if cached := album_palette_cache.get(cover_art_url):
+        return cached
+    async with ClientSession() as session:
+        res = await session.get(f"https://calore.thrzl.xyz/?image={cover_art_url}")
+        if res.status != 200:
+            print(f"calore fetch failed {res.status}: {await res.text()}")
+            return []
+        palette = decode(await res.text(), type=CalorePalette).palette
+        album_palette_cache[cover_art_url] = palette
+        return palette
 
 
 class ClientWebSocket:
     def __init__(self, socket: WebSocket):
-        self.last_track: Optional[TransformedTrack] = None
+        self.last_track: TransformedTrack | None = None
         self.socket: WebSocket = socket
 
     async def update_track(self, track: TransformedTrack):
@@ -101,17 +127,18 @@ class ClientWebSocket:
     async def receive(self):
         return await self.socket.receive()
 
+
 class AppState:
     def __init__(self):
-        self.last_track: Optional[TransformedTrack] = None
-        self.socket: Optional[AsyncClient] = None
+        self.last_track: TransformedTrack | None = None
+        self.socket: AsyncClient | None = None
         self.clients: set[ClientWebSocket] = set()
 
 
 # A WebSocket route
 async def websocket_endpoint(raw_websocket: WebSocket):
     print("accepting new client...")
-    app_state = raw_websocket.app.state.app_state
+    app_state: AppState = raw_websocket.app.state.app_state
 
     await raw_websocket.accept()
 
@@ -167,17 +194,24 @@ def create_socket_handlers(app_state: AppState) -> AsyncClient:
 
 
 async def sio_task(socket: AsyncClient) -> None:
-    await socket.connect("https://listenbrainz.org", transports=["websocket"], socketio_path="socket.io")
-    await socket.wait()
+    while True:
+        await socket.connect(
+            "https://listenbrainz.org",
+            transports=["websocket"],
+            socketio_path="socket.io",
+        )
+        print("connected to socket")
+        await socket.wait()
+        print("socket disconnected")
 
-async def broadcast_new_track(clients: set[ClientWebSocket], track: TransformedTrack) -> int:
-    error_count = 0
+
+async def broadcast_new_track(clients: set[ClientWebSocket], track: TransformedTrack):
     for client in clients:
         try:
             await client.update_track(track)
-        except:
-            error_count += 1
-    return error_count
+        except Exception as e:
+            print(f"failed to update client: {e}")
+
 
 @contextlib.asynccontextmanager
 async def lifespan(app: Starlette):
@@ -185,8 +219,12 @@ async def lifespan(app: Starlette):
     app.state.app_state = app_state
 
     async with ClientSession() as session:
-        res = await session.get("https://api.listenbrainz.org/1/user/thrizzle/listens?count=1")
-        response_data = decode(await res.text(), type=ListenBrainzResponse[ListensPayload])
+        res = await session.get(
+            "https://api.listenbrainz.org/1/user/thrizzle/listens?count=1"
+        )
+        response_data = decode(
+            await res.text(), type=ListenBrainzResponse[ListensPayload]
+        )
         raw_listen = response_data.payload.listens[0]
 
         transformed = TransformedTrack.from_listen(raw_listen)
@@ -198,7 +236,7 @@ async def lifespan(app: Starlette):
 
     app_state.socket = create_socket_handlers(app_state)
 
-    asyncio.create_task(sio_task(app_state.socket))
+    _ = asyncio.create_task(sio_task(app_state.socket))
 
     yield
 
@@ -211,7 +249,7 @@ app = Starlette(
     routes=[
         WebSocketRoute("/ws", websocket_endpoint),
     ],
-    lifespan=lifespan
+    lifespan=lifespan,
 )
 
 if __name__ == "__main__":
