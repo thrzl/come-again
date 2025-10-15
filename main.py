@@ -22,6 +22,7 @@ from cachetools import LFUCache
 
 spotify_id_regex = re_compile("[A-Za-z0-9]{22}")
 feat_artist_regex = re_compile(r"\(feat\. (.*?)\)")
+spotify_cdn_regex = re_compile(r"image-cdn-\w{2}\.spotifycdn\.com")
 album_cover_cache: LFUCache[str, str] = LFUCache(maxsize=128)
 album_palette_cache: LFUCache[str, list[list[int]]] = LFUCache(maxsize=128)
 
@@ -33,11 +34,10 @@ async def resolve_album_cover(track: Listen) -> str | None:
         async with ClientSession() as session:
             res = await session.get(f"https://open.spotify.com/oembed?url={album_url}")
             if res.status in [304, 200]:
-                return (
-                    decode(await res.text(), type=SpotifyOEmbed)
-                    .thumbnail_url.replace("image-cdn-ak.spotifycdn.com", "i.scdn.co")
-                    .replace("1e02", "b273")
-                )
+                return spotify_cdn_regex.sub(
+                    "i.scdn.co",
+                    decode(await res.text(), type=SpotifyOEmbed).thumbnail_url,
+                ).replace("1e02", "b273")
 
     async with ClientSession() as session:
         res = await session.get(
