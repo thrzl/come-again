@@ -37,7 +37,7 @@ async def resolve_album_cover(track: Listen) -> str | None:
                 return spotify_cdn_regex.sub(
                     "i.scdn.co",
                     decode(await res.text(), type=SpotifyOEmbed).thumbnail_url,
-                ).replace("1e02", "b273")
+                ).replace("1e02", "b273", 1)
 
     async with ClientSession() as session:
         res = await session.get(
