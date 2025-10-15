@@ -5,6 +5,10 @@ from typing import Generic, Optional, TypeVar
 from msgspec import Struct
 
 
+class SpotifyOEmbed(Struct):
+    thumbnail_url: str
+
+
 class iTunesQueryResult(Struct, rename="camel"):
     artwork_url100: str
     collection_name: str
@@ -51,14 +55,35 @@ class TransformedTrack(Struct):
     def from_listen(cls, track: Listen):
         ...
         metadata = track.track_metadata
-        artists = (
-            metadata.mbid_mapping.artists
-            if metadata.mbid_mapping
-            else [
-                Artist(artist, "", ",")
-                for artist in metadata.additional_info.artist_names
-            ]
-        )
+        if (
+            metadata.additional_info
+            and metadata.additional_info.spotify_album_artist_ids
+        ):
+            artists = (
+                metadata.mbid_mapping.artists
+                if metadata.mbid_mapping
+                else [
+                    Artist(artist_credit_name=artist, artist_mbid="", join_phrase=", ")
+                    for artist in metadata.additional_info.artist_names
+                ]
+            )
+            for number, artist in enumerate(artists):
+                artist.url = metadata.additional_info.spotify_artist_ids[number]
+        else:
+            print("metadata.additional_info:", metadata.additional_info)
+            print("metadata.mbid_mapping:", metadata.mbid_mapping)
+            print(
+                "metadata.additional_info.spotify_album_artist_ids:",
+                metadata.additional_info.spotify_album_artist_ids,
+            )
+            artists = (
+                metadata.mbid_mapping.artists
+                if metadata.mbid_mapping
+                else [
+                    Artist(artist_credit_name=artist, artist_mbid="", join_phrase=", ")
+                    for artist in metadata.additional_info.artist_names
+                ]
+            )
         return cls(
             name=metadata.track_name,
             artists=artists,
@@ -138,6 +163,7 @@ class Artist(Struct):
     artist_credit_name: str
     artist_mbid: str
     join_phrase: str
+    url: str = ""
 
 
 class UserPlayingNow(Struct):

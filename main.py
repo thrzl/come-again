@@ -7,6 +7,7 @@ from model import (
     Listen,
     ListenBrainzResponse,
     ListensPayload,
+    SpotifyOEmbed,
     iTunesQueryResponse,
     TransformedTrack,
     CalorePalette,
@@ -27,18 +28,16 @@ album_palette_cache: LFUCache[str, list[list[int]]] = LFUCache(maxsize=128)
 
 async def resolve_album_cover(track: Listen) -> str | None:
     meta = track.track_metadata
-    # album_url = meta.additional_info.spotify_album_id
-    # if album_url:
-    #     album_id = spotify_id_regex.search(album_url)
-    #     if not album_id:
-    #         print(album_id)
-    #         return None
-
-    #     async with ClientSession() as session:
-    #         res = await session.get(f"https://www.spotifycover.art/api/apee?inputType=albums&id={album_id.group(0)}")
-    #         if res.status in [304, 200]:
-    #             return decode(await res.text(), type=VeryPartialSpotifyAlbum).images[0].url
-    #
+    album_url = meta.additional_info.spotify_album_id or meta.additional_info.spotify_id
+    if album_url:
+        async with ClientSession() as session:
+            res = await session.get(f"https://open.spotify.com/oembed?url={album_url}")
+            if res.status in [304, 200]:
+                return (
+                    decode(await res.text(), type=SpotifyOEmbed)
+                    .thumbnail_url.replace("image-cdn-ak.spotifycdn.com", "i.scdn.co")
+                    .replace("1e02", "b273")
+                )
 
     async with ClientSession() as session:
         res = await session.get(
